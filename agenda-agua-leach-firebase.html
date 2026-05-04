@@ -18,7 +18,8 @@
   import {
   getAuth,
   GoogleAuthProvider,
-  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
@@ -52,9 +53,13 @@ const provider = new GoogleAuthProvider();
 let unsubscribeEventos = null;
 
 window.loginGoogle = async function () {
-  await signInWithPopup(auth, provider);
+  await signInWithRedirect(auth, provider);
 };
 
+getRedirectResult(auth).catch(error => {
+  console.error("Error login:", error);
+  alert("Error al iniciar sesión: " + error.message);
+});
 function iniciarEscuchaEventos() {
   if (unsubscribeEventos) return;
 
