@@ -15,6 +15,12 @@
   import {
     getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, where, orderBy, onSnapshot
   } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
   /* ═══════════════════════════════════════════════════
      🔥 PEGAR AQUÍ TU firebaseConfig
@@ -29,12 +35,8 @@
   };
 
   const app = initializeApp(firebaseConfig);
-  const db = getFirestore(app);
-
-  /* ════════════════════════════════════════════
-     ESTADO GLOBAL
-  ════════════════════════════════════════════ */
-  window._AL = {
+const db = getFirestore(app);
+    window._AL = {
     db,
     coleccion: "eventos_agua_leach",
     eventos: [],          // cache local
@@ -43,17 +45,60 @@
     filtros: { cliente: "", tipo: "", estado: "", origen: "" }
   };
 
-  /* ════════════════════════════════════════════
-     CARGA INICIAL — escucha en tiempo real
-  ════════════════════════════════════════════ */
+// 🔐 AUTH (NUEVO)
+// 🔐 AUTH
+const auth = getAuth(app);
+const provider = new GoogleAuthProvider();
+let unsubscribeEventos = null;
+
+window.loginGoogle = async function () {
+  await signInWithPopup(auth, provider);
+};
+
+function iniciarEscuchaEventos() {
+  if (unsubscribeEventos) return;
+
   const col = collection(db, window._AL.coleccion);
-  onSnapshot(col, snap => {
+
+  unsubscribeEventos = onSnapshot(col, snap => {
     window._AL.eventos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     if (window._AL.calendar) renderEventos();
     actualizarStats();
     actualizarListaClientes();
     if (window._chatbot) window._chatbot.actualizarContexto(window._AL.eventos);
   });
+}
+
+onAuthStateChanged(auth, (user) => {
+  if (!user) {
+    document.body.innerHTML = `
+      <div style="height:100vh;display:flex;align-items:center;justify-content:center;background:#0A2540;">
+        <div style="background:white;padding:32px;border-radius:18px;text-align:center;">
+          <h2 style="margin-bottom:10px;">Agenda Agua Leach</h2>
+          <p style="margin-bottom:20px;">Acceso restringido</p>
+          <button onclick="loginGoogle()" style="padding:12px 20px;background:#2563EB;color:white;border-radius:10px;border:none;font-weight:600;">
+            Iniciar sesión con Google
+          </button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  console.log("Usuario autorizado:", user.email);
+  iniciarEscuchaEventos();
+});
+  
+
+  /* ════════════════════════════════════════════
+     ESTADO GLOBAL
+  ════════════════════════════════════════════ */
+
+
+  /* ════════════════════════════════════════════
+     CARGA INICIAL — escucha en tiempo real
+  ════════════════════════════════════════════ */
+
 
   /* ════════════════════════════════════════════
      CRUD
