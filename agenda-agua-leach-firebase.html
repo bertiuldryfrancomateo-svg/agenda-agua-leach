@@ -1,0 +1,1700 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Agenda | Agua Leach</title>
+
+<!-- FullCalendar -->
+<link href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.css" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import {
+    getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, where, orderBy, onSnapshot
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+  /* ═══════════════════════════════════════════════════
+     🔥 PEGAR AQUÍ TU firebaseConfig
+  ═══════════════════════════════════════════════════ */
+  const firebaseConfig = {
+    apiKey: "AIzaSyDpHtE2_iwCgxufSRLNOj079ys4QckzV-E",
+    authDomain: "agenda-lean-ai-systems.firebaseapp.com",
+    projectId: "agenda-lean-ai-systems",
+    storageBucket: "agenda-lean-ai-systems.firebasestorage.app",
+    messagingSenderId: "812270946859",
+    appId: "1:812270946859:web:3e91e5e114cd534eff786e"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+
+  /* ════════════════════════════════════════════
+     ESTADO GLOBAL
+  ════════════════════════════════════════════ */
+  window._AL = {
+    db,
+    coleccion: "eventos_agua_leach",
+    eventos: [],          // cache local
+    calendar: null,
+    eventoEditando: null, // id del evento en edición
+    filtros: { cliente: "", tipo: "", estado: "", origen: "" }
+  };
+
+  /* ════════════════════════════════════════════
+     CARGA INICIAL — escucha en tiempo real
+  ════════════════════════════════════════════ */
+  const col = collection(db, window._AL.coleccion);
+  onSnapshot(col, snap => {
+    window._AL.eventos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (window._AL.calendar) renderEventos();
+    actualizarStats();
+    actualizarListaClientes();
+    if (window._chatbot) window._chatbot.actualizarContexto(window._AL.eventos);
+  });
+
+  /* ════════════════════════════════════════════
+     CRUD
+  ════════════════════════════════════════════ */
+  window.crearEvento = async datos => {
+    datos.creado_en = new Date().toISOString();
+    datos.actualizado_en = new Date().toISOString();
+    await addDoc(collection(db, window._AL.coleccion), datos);
+  };
+
+  window.actualizarEvento = async (id, datos) => {
+    datos.actualizado_en = new Date().toISOString();
+    await updateDoc(doc(db, window._AL.coleccion, id), datos);
+  };
+
+  window.eliminarEvento = async id => {
+    await deleteDoc(doc(db, window._AL.coleccion, id));
+  };
+</script>
+
+<style>
+/* ════════════════════════════════════════════════════════
+   TOKENS & RESET
+════════════════════════════════════════════════════════ */
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,300&display=swap');
+
+:root {
+  --azul-profundo:  #0A2540;
+  --azul-agua:      #1A73E8;
+  --azul-medio:     #2563EB;
+  --azul-claro:     #3B82F6;
+  --celeste:        #BFDBFE;
+  --celeste-suave:  #EFF6FF;
+  --blanco:         #FFFFFF;
+  --gris-fondo:     #F8FAFC;
+  --gris-borde:     #E2E8F0;
+  --gris-texto:     #64748B;
+  --gris-oscuro:    #334155;
+
+  /* Tipos */
+  --cobro:       #0EA5E9;
+  --pago:        #F87171;
+  --reunion:     #6366F1;
+  --vencimiento: #F59E0B;
+  --recordatorio:#A78BFA;
+  --entrega:     #34D399;
+  --otro:        #94A3B8;
+
+  --sombra-sm: 0 1px 3px rgba(10,37,64,.07), 0 1px 2px rgba(10,37,64,.05);
+  --sombra-md: 0 4px 16px rgba(10,37,64,.10);
+  --sombra-lg: 0 10px 40px rgba(10,37,64,.14);
+  --radio: 14px;
+  --radio-sm: 8px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  font-family: 'DM Sans', sans-serif;
+  background: var(--gris-fondo);
+  color: var(--azul-profundo);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+button { cursor: pointer; border: none; background: none; font-family: inherit; }
+input, select, textarea { font-family: inherit; }
+
+/* ════════════════════════════════════════════════════════
+   LAYOUT
+════════════════════════════════════════════════════════ */
+#app {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  grid-template-rows: 64px 1fr;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ── HEADER ── */
+#header {
+  grid-column: 1 / -1;
+  background: var(--azul-profundo);
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  gap: 16px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  z-index: 100;
+}
+
+.logo-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+}
+.logo-icon {
+  width: 36px; height: 36px;
+  background: linear-gradient(135deg, #3B82F6, #0EA5E9);
+  border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px;
+}
+.logo-text {
+  font-family: 'Outfit', sans-serif;
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--blanco);
+  letter-spacing: -.3px;
+}
+.logo-sub {
+  font-size: 10px;
+  color: var(--celeste);
+  font-weight: 400;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+}
+
+.header-spacer { flex: 1; }
+
+#buscador-wrap {
+  position: relative;
+}
+#buscador {
+  background: rgba(255,255,255,.1);
+  border: 1px solid rgba(255,255,255,.15);
+  border-radius: 24px;
+  padding: 8px 16px 8px 36px;
+  color: white;
+  width: 240px;
+  font-size: 13px;
+  outline: none;
+  transition: all .2s;
+}
+#buscador::placeholder { color: rgba(255,255,255,.5); }
+#buscador:focus { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.3); width: 280px; }
+.buscador-icon {
+  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+  color: rgba(255,255,255,.5); font-size: 14px; pointer-events: none;
+}
+
+#btn-nuevo {
+  background: linear-gradient(135deg, #3B82F6, #0EA5E9);
+  color: white;
+  padding: 9px 20px;
+  border-radius: 24px;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex; align-items: center; gap: 6px;
+  transition: transform .15s, box-shadow .15s;
+  box-shadow: 0 2px 8px rgba(59,130,246,.4);
+}
+#btn-nuevo:hover { transform: translateY(-1px); box-shadow: 0 4px 16px rgba(59,130,246,.5); }
+
+/* ── SIDEBAR ── */
+#sidebar {
+  background: var(--blanco);
+  border-right: 1px solid var(--gris-borde);
+  overflow-y: auto;
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.sidebar-section h4 {
+  font-family: 'Outfit', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--gris-texto);
+  margin-bottom: 10px;
+}
+
+/* Mini calendario */
+#mini-cal { width: 100%; }
+.mc-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 8px;
+}
+.mc-title {
+  font-family: 'Outfit', sans-serif;
+  font-size: 13px; font-weight: 600;
+  color: var(--azul-profundo);
+}
+.mc-nav {
+  background: var(--celeste-suave);
+  border: 1px solid var(--celeste);
+  color: var(--azul-medio);
+  width: 26px; height: 26px;
+  border-radius: 6px;
+  font-size: 12px;
+  display: flex; align-items: center; justify-content: center;
+}
+.mc-nav:hover { background: var(--celeste); }
+.mc-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.mc-day-label {
+  text-align: center; font-size: 10px;
+  color: var(--gris-texto); font-weight: 600;
+  padding: 2px 0;
+}
+.mc-day {
+  text-align: center; padding: 4px 2px;
+  font-size: 11px; border-radius: 6px;
+  cursor: pointer; color: var(--gris-oscuro);
+  transition: all .1s;
+}
+.mc-day:hover { background: var(--celeste-suave); }
+.mc-day.hoy {
+  background: var(--azul-medio);
+  color: white; font-weight: 700;
+}
+.mc-day.tiene-eventos::after {
+  content: '';
+  display: block;
+  width: 4px; height: 4px;
+  background: var(--azul-agua);
+  border-radius: 50%;
+  margin: 1px auto 0;
+}
+.mc-day.otro-mes { color: var(--gris-borde); }
+
+/* Filtros */
+.filtro-group {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.filtro-group label {
+  font-size: 11px; font-weight: 500;
+  color: var(--gris-oscuro);
+}
+.filtro-select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--gris-borde);
+  border-radius: var(--radio-sm);
+  font-size: 12px;
+  color: var(--azul-profundo);
+  background: var(--gris-fondo);
+  outline: none;
+  transition: border-color .2s;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%2364748B'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.filtro-select:focus { border-color: var(--azul-claro); }
+
+/* Stats */
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.stat-card {
+  background: var(--celeste-suave);
+  border: 1px solid var(--celeste);
+  border-radius: 10px;
+  padding: 10px;
+  text-align: center;
+}
+.stat-num {
+  font-family: 'Outfit', sans-serif;
+  font-size: 20px; font-weight: 700;
+  color: var(--azul-medio);
+  line-height: 1;
+}
+.stat-label {
+  font-size: 10px; color: var(--gris-texto);
+  margin-top: 3px; font-weight: 500;
+}
+.stat-card.full { grid-column: 1 / -1; background: var(--azul-profundo); border-color: transparent; }
+.stat-card.full .stat-num { color: white; font-size: 22px; }
+.stat-card.full .stat-label { color: var(--celeste); }
+
+/* ── MAIN ── */
+#main {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Toolbar */
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  background: var(--blanco);
+  border-bottom: 1px solid var(--gris-borde);
+  flex-shrink: 0;
+}
+.view-btns {
+  display: flex;
+  background: var(--gris-fondo);
+  border: 1px solid var(--gris-borde);
+  border-radius: 10px;
+  overflow: hidden;
+  gap: 0;
+}
+.view-btn {
+  padding: 7px 14px;
+  font-size: 12px; font-weight: 500;
+  color: var(--gris-texto);
+  transition: all .15s;
+  border-radius: 0;
+}
+.view-btn:hover { background: var(--celeste-suave); color: var(--azul-medio); }
+.view-btn.activo { background: var(--azul-medio); color: white; }
+
+.toolbar-spacer { flex: 1; }
+
+.nav-btn {
+  width: 34px; height: 34px;
+  background: var(--gris-fondo);
+  border: 1px solid var(--gris-borde);
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--gris-oscuro);
+  display: flex; align-items: center; justify-content: center;
+  transition: all .15s;
+}
+.nav-btn:hover { background: var(--celeste-suave); border-color: var(--celeste); color: var(--azul-medio); }
+
+#titulo-cal {
+  font-family: 'Outfit', sans-serif;
+  font-size: 16px; font-weight: 700;
+  color: var(--azul-profundo);
+  min-width: 200px;
+  text-align: center;
+}
+
+.btn-hoy {
+  padding: 7px 16px;
+  background: var(--celeste-suave);
+  border: 1px solid var(--celeste);
+  border-radius: 8px;
+  font-size: 12px; font-weight: 600;
+  color: var(--azul-medio);
+  transition: all .15s;
+}
+.btn-hoy:hover { background: var(--celeste); }
+
+/* Calendario */
+#calendario-wrap {
+  flex: 1;
+  overflow: hidden;
+  padding: 16px 20px 20px;
+}
+
+.fc {
+  height: 100%;
+  font-family: 'DM Sans', sans-serif;
+}
+.fc .fc-toolbar { display: none !important; }
+.fc .fc-view-harness { height: 100% !important; }
+.fc .fc-daygrid-day-number { color: var(--gris-oscuro); font-size: 12px; font-weight: 500; }
+.fc .fc-col-header-cell-cushion { color: var(--gris-texto); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
+.fc .fc-daygrid-day.fc-day-today { background: var(--celeste-suave) !important; }
+.fc .fc-daygrid-day-frame { padding: 4px; }
+.fc-event { border: none !important; border-radius: 6px !important; padding: 2px 6px !important; font-size: 11px !important; font-weight: 500 !important; cursor: pointer; }
+.fc-event:hover { opacity: .85; }
+.fc-daygrid-event-dot { display: none !important; }
+.fc .fc-list-event-title a { color: var(--azul-profundo) !important; text-decoration: none; font-weight: 500; }
+.fc .fc-list-day-cushion { background: var(--celeste-suave) !important; }
+.fc .fc-list-event:hover td { background: var(--celeste-suave) !important; }
+.fc .fc-scrollgrid { border-radius: var(--radio); overflow: hidden; }
+.fc-theme-standard .fc-scrollgrid { border-color: var(--gris-borde) !important; }
+.fc-theme-standard td, .fc-theme-standard th { border-color: var(--gris-borde) !important; }
+
+/* ════════════════════════════════════════════════════════
+   MODAL
+════════════════════════════════════════════════════════ */
+#modal-overlay {
+  position: fixed; inset: 0;
+  background: rgba(10,37,64,.45);
+  backdrop-filter: blur(4px);
+  z-index: 500;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none;
+  transition: opacity .2s;
+}
+#modal-overlay.visible { opacity: 1; pointer-events: all; }
+
+#modal {
+  background: var(--blanco);
+  border-radius: 20px;
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  max-height: 90vh;
+  overflow-y: auto;
+  box-shadow: var(--sombra-lg);
+  transform: translateY(20px);
+  transition: transform .25s;
+}
+#modal-overlay.visible #modal { transform: translateY(0); }
+
+.modal-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 22px 24px 18px;
+  border-bottom: 1px solid var(--gris-borde);
+  position: sticky; top: 0; background: var(--blanco);
+  border-radius: 20px 20px 0 0;
+  z-index: 1;
+}
+.modal-title {
+  font-family: 'Outfit', sans-serif;
+  font-size: 17px; font-weight: 700;
+  color: var(--azul-profundo);
+}
+.modal-close {
+  width: 32px; height: 32px;
+  background: var(--gris-fondo);
+  border-radius: 8px;
+  font-size: 16px; color: var(--gris-texto);
+  display: flex; align-items: center; justify-content: center;
+  transition: all .15s;
+}
+.modal-close:hover { background: #FEE2E2; color: #DC2626; }
+
+.modal-body { padding: 20px 24px; }
+
+.alerta-sheets {
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #92400E;
+  margin-bottom: 16px;
+  display: flex; gap: 8px; align-items: flex-start;
+}
+.alerta-sheets.oculto { display: none; }
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.form-group { display: flex; flex-direction: column; gap: 5px; }
+.form-group.full { grid-column: 1 / -1; }
+
+.form-label {
+  font-size: 11px; font-weight: 700;
+  color: var(--gris-oscuro);
+  text-transform: uppercase;
+  letter-spacing: .5px;
+}
+.form-input {
+  padding: 10px 12px;
+  border: 1.5px solid var(--gris-borde);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--azul-profundo);
+  background: var(--gris-fondo);
+  outline: none;
+  transition: border-color .2s;
+}
+.form-input:focus { border-color: var(--azul-claro); background: white; }
+.form-input:disabled { opacity: .6; cursor: not-allowed; }
+
+.tipo-dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.modal-footer {
+  display: flex; gap: 10px; justify-content: flex-end;
+  padding: 16px 24px 22px;
+  border-top: 1px solid var(--gris-borde);
+  position: sticky; bottom: 0;
+  background: var(--blanco);
+  border-radius: 0 0 20px 20px;
+}
+.btn-cancelar {
+  padding: 10px 20px;
+  border-radius: 10px;
+  font-size: 13px; font-weight: 500;
+  color: var(--gris-oscuro);
+  background: var(--gris-fondo);
+  border: 1px solid var(--gris-borde);
+  transition: all .15s;
+}
+.btn-cancelar:hover { background: var(--gris-borde); }
+.btn-eliminar {
+  padding: 10px 20px;
+  border-radius: 10px;
+  font-size: 13px; font-weight: 500;
+  color: #DC2626;
+  background: #FEE2E2;
+  border: 1px solid #FECACA;
+  transition: all .15s;
+  margin-right: auto;
+}
+.btn-eliminar:hover { background: #FECACA; }
+.btn-guardar {
+  padding: 10px 24px;
+  border-radius: 10px;
+  font-size: 13px; font-weight: 700;
+  color: white;
+  background: linear-gradient(135deg, var(--azul-medio), var(--azul-agua));
+  box-shadow: 0 2px 8px rgba(59,130,246,.35);
+  transition: all .15s;
+}
+.btn-guardar:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(59,130,246,.5); }
+
+/* ════════════════════════════════════════════════════════
+   PANEL DETALLE EVENTO
+════════════════════════════════════════════════════════ */
+#panel-evento {
+  position: fixed;
+  right: 0; top: 64px; bottom: 0;
+  width: 340px;
+  background: var(--blanco);
+  border-left: 1px solid var(--gris-borde);
+  box-shadow: -4px 0 20px rgba(10,37,64,.08);
+  z-index: 200;
+  transform: translateX(100%);
+  transition: transform .25s cubic-bezier(.4,0,.2,1);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+#panel-evento.visible { transform: translateX(0); }
+
+.panel-header {
+  padding: 20px;
+  border-bottom: 1px solid var(--gris-borde);
+}
+.panel-tipo-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .5px;
+  margin-bottom: 10px;
+}
+.panel-titulo {
+  font-family: 'Outfit', sans-serif;
+  font-size: 18px; font-weight: 700;
+  color: var(--azul-profundo);
+  line-height: 1.3;
+}
+.panel-close {
+  position: absolute; top: 16px; right: 16px;
+  width: 30px; height: 30px;
+  background: var(--gris-fondo);
+  border-radius: 8px;
+  font-size: 14px; color: var(--gris-texto);
+  display: flex; align-items: center; justify-content: center;
+}
+.panel-close:hover { background: var(--gris-borde); }
+
+.panel-body { padding: 20px; overflow-y: auto; flex: 1; }
+
+.panel-row {
+  display: flex; gap: 10px;
+  margin-bottom: 14px;
+  align-items: flex-start;
+}
+.panel-row-icon {
+  width: 32px; height: 32px;
+  background: var(--celeste-suave);
+  border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; flex-shrink: 0;
+  margin-top: 1px;
+}
+.panel-row-label { font-size: 10px; color: var(--gris-texto); font-weight: 600; text-transform: uppercase; }
+.panel-row-val { font-size: 13px; color: var(--azul-profundo); font-weight: 500; }
+.monto-big {
+  font-family: 'Outfit', sans-serif;
+  font-size: 26px; font-weight: 700;
+  color: var(--azul-medio);
+}
+
+.panel-footer {
+  padding: 16px 20px;
+  border-top: 1px solid var(--gris-borde);
+  display: flex; gap: 8px;
+}
+.btn-editar-panel {
+  flex: 1; padding: 10px;
+  background: var(--azul-medio); color: white;
+  border-radius: 10px; font-size: 12px; font-weight: 600;
+  transition: all .15s;
+}
+.btn-editar-panel:hover { background: var(--azul-profundo); }
+.btn-del-panel {
+  padding: 10px 14px;
+  background: #FEE2E2; color: #DC2626;
+  border-radius: 10px; font-size: 12px; font-weight: 600;
+  transition: all .15s;
+}
+.btn-del-panel:hover { background: #FECACA; }
+
+.origen-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 10px; font-weight: 700;
+  text-transform: uppercase;
+}
+.origen-manual { background: var(--celeste-suave); color: var(--azul-medio); border: 1px solid var(--celeste); }
+.origen-sheets { background: #F0FDF4; color: #15803D; border: 1px solid #BBF7D0; }
+
+.link-factura {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px;
+  background: var(--celeste-suave);
+  border: 1px solid var(--celeste);
+  border-radius: 8px;
+  color: var(--azul-medio);
+  text-decoration: none;
+  font-size: 12px; font-weight: 600;
+  margin-top: 4px;
+  transition: all .15s;
+}
+.link-factura:hover { background: var(--celeste); }
+
+/* ════════════════════════════════════════════════════════
+   CHATBOT
+════════════════════════════════════════════════════════ */
+#chatbot-btn {
+  position: fixed;
+  bottom: 28px; left: 28px;
+  width: 52px; height: 52px;
+  background: linear-gradient(135deg, var(--azul-medio), var(--azul-agua));
+  border-radius: 50%;
+  box-shadow: 0 4px 20px rgba(30,136,229,.45);
+  font-size: 22px;
+  color: white;
+  display: flex; align-items: center; justify-content: center;
+  z-index: 400;
+  transition: transform .2s, box-shadow .2s;
+}
+#chatbot-btn:hover { transform: scale(1.1); box-shadow: 0 6px 24px rgba(30,136,229,.6); }
+
+#chatbot-panel {
+  position: fixed;
+  bottom: 90px; left: 28px;
+  width: 320px;
+  background: var(--blanco);
+  border-radius: 18px;
+  box-shadow: var(--sombra-lg);
+  z-index: 400;
+  overflow: hidden;
+  border: 1px solid var(--gris-borde);
+  transform: scale(.9) translateY(20px);
+  transform-origin: bottom left;
+  opacity: 0;
+  pointer-events: none;
+  transition: all .2s cubic-bezier(.4,0,.2,1);
+}
+#chatbot-panel.visible {
+  transform: scale(1) translateY(0);
+  opacity: 1;
+  pointer-events: all;
+}
+
+.chat-header {
+  background: var(--azul-profundo);
+  padding: 14px 16px;
+  display: flex; align-items: center; gap: 10px;
+}
+.chat-avatar {
+  width: 32px; height: 32px;
+  background: linear-gradient(135deg, var(--azul-claro), var(--celeste));
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 16px;
+}
+.chat-name { color: white; font-weight: 700; font-size: 13px; }
+.chat-status { color: var(--celeste); font-size: 11px; }
+.chat-close {
+  margin-left: auto; color: rgba(255,255,255,.5);
+  font-size: 16px;
+  transition: color .15s;
+}
+.chat-close:hover { color: white; }
+
+.chat-msgs {
+  height: 240px;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chat-bubble {
+  max-width: 85%;
+  padding: 9px 13px;
+  border-radius: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.chat-bubble.bot {
+  background: var(--celeste-suave);
+  border: 1px solid var(--celeste);
+  color: var(--azul-profundo);
+  align-self: flex-start;
+  border-radius: 4px 14px 14px 14px;
+}
+.chat-bubble.user {
+  background: var(--azul-medio);
+  color: white;
+  align-self: flex-end;
+  border-radius: 14px 14px 4px 14px;
+}
+
+.chat-sugs {
+  padding: 0 14px 10px;
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+.chat-sug {
+  padding: 5px 10px;
+  background: var(--celeste-suave);
+  border: 1px solid var(--celeste);
+  border-radius: 14px;
+  font-size: 11px; color: var(--azul-medio); font-weight: 500;
+  transition: all .15s;
+}
+.chat-sug:hover { background: var(--celeste); }
+
+.chat-input-wrap {
+  border-top: 1px solid var(--gris-borde);
+  display: flex;
+  padding: 10px;
+  gap: 8px;
+}
+#chat-input {
+  flex: 1;
+  border: 1px solid var(--gris-borde);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 12px;
+  outline: none;
+  transition: border-color .15s;
+}
+#chat-input:focus { border-color: var(--azul-claro); }
+.chat-send {
+  width: 34px; height: 34px;
+  background: var(--azul-medio);
+  border-radius: 10px;
+  color: white;
+  font-size: 14px;
+  display: flex; align-items: center; justify-content: center;
+  transition: all .15s;
+}
+.chat-send:hover { background: var(--azul-profundo); }
+
+/* ════════════════════════════════════════════════════════
+   RESPONSIVE
+════════════════════════════════════════════════════════ */
+@media (max-width: 900px) {
+  #app { grid-template-columns: 1fr; }
+  #sidebar { display: none; }
+  #buscador { width: 160px; }
+  #panel-evento { width: 100%; border-radius: 20px 20px 0 0; top: auto; bottom: 0; height: 80vh; transform: translateY(100%); }
+  #panel-evento.visible { transform: translateY(0); }
+}
+@media (max-width: 600px) {
+  #buscador-wrap { display: none; }
+  .logo-sub { display: none; }
+  .view-btn { padding: 7px 10px; font-size: 11px; }
+  #titulo-cal { font-size: 13px; min-width: 130px; }
+  #chatbot-panel { width: calc(100vw - 56px); }
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--celeste); border-radius: 10px; }
+
+/* Loading */
+#loading-overlay {
+  position: fixed; inset: 0;
+  background: var(--azul-profundo);
+  z-index: 9999;
+  display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 20px;
+  transition: opacity .4s;
+}
+#loading-overlay.oculto { opacity: 0; pointer-events: none; }
+.loading-logo { font-family: 'Outfit', sans-serif; font-size: 28px; font-weight: 700; color: white; }
+.loading-bar {
+  width: 200px; height: 3px;
+  background: rgba(255,255,255,.2);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.loading-bar-inner {
+  height: 100%;
+  background: linear-gradient(90deg, var(--celeste), var(--azul-agua));
+  border-radius: 10px;
+  animation: loadAnim 1.5s ease-in-out infinite;
+}
+@keyframes loadAnim {
+  0% { width: 0%; transform: translateX(-100%); }
+  50% { width: 60%; }
+  100% { width: 100%; transform: translateX(200%); }
+}
+</style>
+</head>
+<body>
+
+<!-- LOADING -->
+<div id="loading-overlay">
+  <div class="loading-logo">💧 Agua Leach</div>
+  <div style="color:var(--celeste);font-size:13px;">Cargando agenda...</div>
+  <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+</div>
+
+<!-- APP -->
+<div id="app">
+
+  <!-- HEADER -->
+  <header id="header">
+    <div class="logo-wrap">
+      <div class="logo-icon">💧</div>
+      <div>
+        <div class="logo-text">Agua Leach</div>
+        <div class="logo-sub">Agenda Operativa</div>
+      </div>
+    </div>
+    <div class="header-spacer"></div>
+    <div id="buscador-wrap">
+      <span class="buscador-icon">🔍</span>
+      <input id="buscador" type="text" placeholder="Buscar eventos..." oninput="filtrarEventos()" />
+    </div>
+    <button id="btn-nuevo" onclick="abrirModal()">
+      <span>+</span> Nuevo evento
+    </button>
+  </header>
+
+  <!-- SIDEBAR -->
+  <aside id="sidebar">
+    <!-- Mini calendario -->
+    <div class="sidebar-section">
+      <h4>📅 Navegación</h4>
+      <div id="mini-cal"></div>
+    </div>
+
+    <!-- Filtros -->
+    <div class="sidebar-section">
+      <h4>🔽 Filtros</h4>
+      <div class="filtro-group">
+        <label>Cliente</label>
+        <select id="f-cliente" class="filtro-select" onchange="aplicarFiltros()">
+          <option value="">Todos los clientes</option>
+        </select>
+        <label>Tipo de evento</label>
+        <select id="f-tipo" class="filtro-select" onchange="aplicarFiltros()">
+          <option value="">Todos los tipos</option>
+          <option value="cobro">💰 Cobro</option>
+          <option value="pago">💸 Pago</option>
+          <option value="reunion">🤝 Reunión</option>
+          <option value="vencimiento">⚠️ Vencimiento</option>
+          <option value="recordatorio">🔔 Recordatorio</option>
+          <option value="entrega">📦 Entrega</option>
+          <option value="otro">📌 Otro</option>
+        </select>
+        <label>Estado</label>
+        <select id="f-estado" class="filtro-select" onchange="aplicarFiltros()">
+          <option value="">Todos los estados</option>
+          <option value="pendiente">🟡 Pendiente</option>
+          <option value="confirmado">🔵 Confirmado</option>
+          <option value="realizado">✅ Realizado</option>
+          <option value="vencido">🔴 Vencido</option>
+          <option value="cancelado">⚫ Cancelado</option>
+        </select>
+        <label>Origen</label>
+        <select id="f-origen" class="filtro-select" onchange="aplicarFiltros()">
+          <option value="">Todos los orígenes</option>
+          <option value="manual">✏️ Manual</option>
+          <option value="google_sheets">📊 Google Sheets</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="sidebar-section">
+      <h4>📊 Este mes</h4>
+      <div class="stats-grid">
+        <div class="stat-card full">
+          <div class="stat-num" id="stat-monto">$0</div>
+          <div class="stat-label">Total a cobrar</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="stat-cobros">0</div>
+          <div class="stat-label">Cobros</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="stat-pagos">0</div>
+          <div class="stat-label">Pagos</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="stat-reuniones">0</div>
+          <div class="stat-label">Reuniones</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="stat-vencidos">0</div>
+          <div class="stat-label">Vencidos</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main id="main">
+    <!-- Toolbar -->
+    <div id="toolbar">
+      <div class="view-btns">
+        <button class="view-btn activo" data-view="dayGridMonth" onclick="cambiarVista(this)">Mes</button>
+        <button class="view-btn" data-view="timeGridWeek" onclick="cambiarVista(this)">Semana</button>
+        <button class="view-btn" data-view="timeGridDay" onclick="cambiarVista(this)">Día</button>
+        <button class="view-btn" data-view="listWeek" onclick="cambiarVista(this)">Lista</button>
+      </div>
+      <div class="toolbar-spacer"></div>
+      <button class="nav-btn" onclick="navegar(-1)">‹</button>
+      <div id="titulo-cal">—</div>
+      <button class="nav-btn" onclick="navegar(1)">›</button>
+      <button class="btn-hoy" onclick="irHoy()">Hoy</button>
+    </div>
+    <!-- Calendario -->
+    <div id="calendario-wrap">
+      <div id="calendario"></div>
+    </div>
+  </main>
+
+</div><!-- /app -->
+
+<!-- PANEL DETALLE -->
+<div id="panel-evento">
+  <div class="panel-header" style="position:relative;">
+    <button class="panel-close" onclick="cerrarPanel()">✕</button>
+    <div class="panel-tipo-badge" id="panel-badge">—</div>
+    <div class="panel-titulo" id="panel-titulo">—</div>
+  </div>
+  <div class="panel-body" id="panel-body"></div>
+  <div class="panel-footer">
+    <button class="btn-editar-panel" id="btn-editar-panel">✏️ Editar</button>
+    <button class="btn-del-panel" id="btn-del-panel">🗑</button>
+  </div>
+</div>
+
+<!-- MODAL CREAR/EDITAR -->
+<div id="modal-overlay" onclick="cerrarModalOverlay(event)">
+  <div id="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-titulo">Nuevo evento</div>
+      <button class="modal-close" onclick="cerrarModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="alerta-sheets oculto" id="alerta-sheets">
+        ⚠️ <span>Este evento proviene de Google Sheets. Para modificar el monto o la fecha de cobro, editá directamente la planilla MÁSTER.</span>
+      </div>
+      <div class="form-grid">
+        <div class="form-group full">
+          <label class="form-label">Título *</label>
+          <input class="form-input" id="f-titulo" type="text" placeholder="Ej: Cobro cliente XYZ" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Cliente</label>
+          <input class="form-input" id="f-cliente-inp" type="text" placeholder="Nombre del cliente" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Tipo *</label>
+          <select class="form-input" id="f-tipo-inp">
+            <option value="cobro">💰 Cobro</option>
+            <option value="pago">💸 Pago</option>
+            <option value="reunion">🤝 Reunión</option>
+            <option value="vencimiento">⚠️ Vencimiento</option>
+            <option value="recordatorio">🔔 Recordatorio</option>
+            <option value="entrega">📦 Entrega</option>
+            <option value="otro">📌 Otro</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Estado</label>
+          <select class="form-input" id="f-estado-inp">
+            <option value="pendiente">🟡 Pendiente</option>
+            <option value="confirmado">🔵 Confirmado</option>
+            <option value="realizado">✅ Realizado</option>
+            <option value="vencido">🔴 Vencido</option>
+            <option value="cancelado">⚫ Cancelado</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Fecha inicio *</label>
+          <input class="form-input" id="f-inicio" type="datetime-local" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Fecha fin</label>
+          <input class="form-input" id="f-fin" type="datetime-local" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Monto ($)</label>
+          <input class="form-input" id="f-monto" type="number" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Forma de pago</label>
+          <select class="form-input" id="f-forma-pago">
+            <option value="">— Seleccionar —</option>
+            <option value="efectivo">Efectivo</option>
+            <option value="transferencia">Transferencia</option>
+            <option value="cheque">Cheque</option>
+            <option value="tarjeta">Tarjeta</option>
+            <option value="otro">Otro</option>
+          </select>
+        </div>
+        <div class="form-group full">
+          <label class="form-label">Link factura / archivo</label>
+          <input class="form-input" id="f-link-factura" type="url" placeholder="https://..." />
+        </div>
+        <div class="form-group full">
+          <label class="form-label">Descripción</label>
+          <textarea class="form-input" id="f-desc" rows="3" placeholder="Notas, detalles adicionales..."></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-eliminar oculto" id="btn-modal-eliminar" onclick="eliminarDesdeModal()">🗑 Eliminar</button>
+      <button class="btn-cancelar" onclick="cerrarModal()">Cancelar</button>
+      <button class="btn-guardar" onclick="guardarEvento()">Guardar evento</button>
+    </div>
+  </div>
+</div>
+
+<!-- CHATBOT -->
+<button id="chatbot-btn" onclick="toggleChat()" title="Asistente Agenda">💬</button>
+<div id="chatbot-panel">
+  <div class="chat-header">
+    <div class="chat-avatar">🤖</div>
+    <div>
+      <div class="chat-name">Asistente Leach</div>
+      <div class="chat-status">● En línea</div>
+    </div>
+    <button class="chat-close" onclick="toggleChat()">✕</button>
+  </div>
+  <div class="chat-msgs" id="chat-msgs"></div>
+  <div class="chat-sugs" id="chat-sugs">
+    <button class="chat-sug" onclick="preguntarChat(this.textContent)">¿Qué cobros hay hoy?</button>
+    <button class="chat-sug" onclick="preguntarChat(this.textContent)">¿Cuánto cobrar esta semana?</button>
+    <button class="chat-sug" onclick="preguntarChat(this.textContent)">Pagos pendientes</button>
+    <button class="chat-sug" onclick="preguntarChat(this.textContent)">Reuniones mañana</button>
+  </div>
+  <div class="chat-input-wrap">
+    <input id="chat-input" type="text" placeholder="Escribí tu consulta..." onkeydown="if(event.key==='Enter')enviarChat()" />
+    <button class="chat-send" onclick="enviarChat()">➤</button>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════
+     JAVASCRIPT PRINCIPAL
+═══════════════════════════════════════════════════════════ -->
+<script>
+/* ════════════════════════════════════════════
+   COLORES POR TIPO
+════════════════════════════════════════════ */
+const COLORES_TIPO = {
+  cobro:        { bg: '#0EA5E9', fg: '#ffffff' },
+  pago:         { bg: '#F87171', fg: '#ffffff' },
+  reunion:      { bg: '#6366F1', fg: '#ffffff' },
+  vencimiento:  { bg: '#F59E0B', fg: '#ffffff' },
+  recordatorio: { bg: '#A78BFA', fg: '#ffffff' },
+  entrega:      { bg: '#34D399', fg: '#ffffff' },
+  otro:         { bg: '#94A3B8', fg: '#ffffff' }
+};
+
+const EMOJI_TIPO = {
+  cobro: '💰', pago: '💸', reunion: '🤝',
+  vencimiento: '⚠️', recordatorio: '🔔',
+  entrega: '📦', otro: '📌'
+};
+
+/* ════════════════════════════════════════════
+   INIT FULLCALENDAR
+════════════════════════════════════════════ */
+document.addEventListener('DOMContentLoaded', () => {
+  const cal = new FullCalendar.Calendar(document.getElementById('calendario'), {
+    locale: 'es',
+    initialView: 'dayGridMonth',
+    headerToolbar: false,
+    height: '100%',
+    eventClick: info => abrirPanel(info.event),
+    dateClick: info => abrirModal(info.dateStr),
+    datesSet: info => actualizarTituloToolbar(info),
+    eventDidMount: info => {
+      const tipo = info.event.extendedProps.tipo || 'otro';
+      const c = COLORES_TIPO[tipo] || COLORES_TIPO.otro;
+      info.el.style.backgroundColor = c.bg;
+      info.el.style.color = c.fg;
+    },
+    events: [],
+    noEventsContent: 'Sin eventos para mostrar',
+  });
+  cal.render();
+  window._AL.calendar = cal;
+  actualizarTituloToolbar({ view: cal.view });
+  construirMiniCal();
+
+  // Ocultar loading después de un delay mínimo
+  setTimeout(() => {
+    document.getElementById('loading-overlay').classList.add('oculto');
+  }, 1200);
+});
+
+/* ════════════════════════════════════════════
+   RENDERIZAR EVENTOS EN CALENDARIO
+════════════════════════════════════════════ */
+function renderEventos() {
+  const cal = window._AL.calendar;
+  if (!cal) return;
+  cal.removeAllEvents();
+  const filtrados = getEventosFiltrados();
+  filtrados.forEach(ev => {
+    cal.addEvent({
+      id: ev.id,
+      title: `${EMOJI_TIPO[ev.tipo] || ''} ${ev.titulo}`,
+      start: ev.fecha_inicio,
+      end: ev.fecha_fin || ev.fecha_inicio,
+      extendedProps: { ...ev }
+    });
+  });
+  actualizarMiniCal();
+}
+
+function getEventosFiltrados() {
+  const q = document.getElementById('buscador').value.toLowerCase();
+  const fc = window._AL.filtros.cliente;
+  const ft = window._AL.filtros.tipo;
+  const fe = window._AL.filtros.estado;
+  const fo = window._AL.filtros.origen;
+
+  return window._AL.eventos.filter(ev => {
+    if (q && !(ev.titulo||'').toLowerCase().includes(q) && !(ev.cliente||'').toLowerCase().includes(q)) return false;
+    if (fc && ev.cliente !== fc) return false;
+    if (ft && ev.tipo !== ft) return false;
+    if (fe && ev.estado !== fe) return false;
+    if (fo && ev.origen !== fo) return false;
+    return true;
+  });
+}
+
+/* ════════════════════════════════════════════
+   NAVEGACIÓN TOOLBAR
+════════════════════════════════════════════ */
+function cambiarVista(btn) {
+  document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('activo'));
+  btn.classList.add('activo');
+  window._AL.calendar.changeView(btn.dataset.view);
+  actualizarTituloToolbar({ view: window._AL.calendar.view });
+}
+
+function navegar(dir) {
+  if (dir === -1) window._AL.calendar.prev();
+  else window._AL.calendar.next();
+  actualizarTituloToolbar({ view: window._AL.calendar.view });
+  actualizarMiniCal();
+}
+
+function irHoy() {
+  window._AL.calendar.today();
+  actualizarTituloToolbar({ view: window._AL.calendar.view });
+  actualizarMiniCal();
+}
+
+function actualizarTituloToolbar(info) {
+  const v = info?.view || window._AL.calendar?.view;
+  if (!v) return;
+  const titulo = v.title || '';
+  document.getElementById('titulo-cal').textContent = titulo.charAt(0).toUpperCase() + titulo.slice(1);
+}
+
+/* ════════════════════════════════════════════
+   FILTROS Y BÚSQUEDA
+════════════════════════════════════════════ */
+function aplicarFiltros() {
+  window._AL.filtros.cliente = document.getElementById('f-cliente').value;
+  window._AL.filtros.tipo    = document.getElementById('f-tipo').value;
+  window._AL.filtros.estado  = document.getElementById('f-estado').value;
+  window._AL.filtros.origen  = document.getElementById('f-origen').value;
+  renderEventos();
+}
+
+function filtrarEventos() { renderEventos(); }
+
+function actualizarListaClientes() {
+  const sel = document.getElementById('f-cliente');
+  const val = sel.value;
+  const clientes = [...new Set(window._AL.eventos.map(e => e.cliente).filter(Boolean))].sort();
+  sel.innerHTML = '<option value="">Todos los clientes</option>' +
+    clientes.map(c => `<option value="${c}"${c===val?' selected':''}>${c}</option>`).join('');
+}
+
+/* ════════════════════════════════════════════
+   STATS
+════════════════════════════════════════════ */
+function actualizarStats() {
+  const hoy = new Date();
+  const mes = hoy.getMonth();
+  const anio = hoy.getFullYear();
+  const delMes = window._AL.eventos.filter(e => {
+    const d = new Date(e.fecha_inicio);
+    return d.getMonth() === mes && d.getFullYear() === anio;
+  });
+  const cobros = delMes.filter(e => e.tipo === 'cobro');
+  const pagos  = delMes.filter(e => e.tipo === 'pago');
+  const reun   = delMes.filter(e => e.tipo === 'reunion');
+  const venc   = delMes.filter(e => e.estado === 'vencido');
+  const totalCobrar = cobros.reduce((s, e) => s + (parseFloat(e.monto)||0), 0);
+
+  document.getElementById('stat-cobros').textContent = cobros.length;
+  document.getElementById('stat-pagos').textContent  = pagos.length;
+  document.getElementById('stat-reuniones').textContent = reun.length;
+  document.getElementById('stat-vencidos').textContent  = venc.length;
+  document.getElementById('stat-monto').textContent =
+    totalCobrar > 0 ? '$' + totalCobrar.toLocaleString('es-AR', {minimumFractionDigits:2, maximumFractionDigits:2}) : '$0';
+}
+
+/* ════════════════════════════════════════════
+   MINI CALENDARIO
+════════════════════════════════════════════ */
+let _miniCalFecha = new Date();
+function construirMiniCal() { renderMiniCal(_miniCalFecha); }
+
+function renderMiniCal(fecha) {
+  _miniCalFecha = fecha;
+  const mc = document.getElementById('mini-cal');
+  const mes = fecha.getMonth();
+  const anio = fecha.getFullYear();
+  const hoy = new Date();
+
+  // Días con eventos
+  const diasConEventos = new Set(
+    window._AL.eventos
+      .filter(e => {
+        const d = new Date(e.fecha_inicio);
+        return d.getMonth() === mes && d.getFullYear() === anio;
+      })
+      .map(e => new Date(e.fecha_inicio).getDate())
+  );
+
+  const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio',
+                  'Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+  const dias = ['Lu','Ma','Mi','Ju','Vi','Sá','Do'];
+
+  const primerDia = new Date(anio, mes, 1).getDay();
+  const offset = (primerDia + 6) % 7; // lunes = 0
+  const totalDias = new Date(anio, mes + 1, 0).getDate();
+
+  let html = `
+    <div class="mc-header">
+      <button class="mc-nav" onclick="navMiniCal(-1)">‹</button>
+      <span class="mc-title">${meses[mes]} ${anio}</span>
+      <button class="mc-nav" onclick="navMiniCal(1)">›</button>
+    </div>
+    <div class="mc-grid">
+      ${dias.map(d => `<div class="mc-day-label">${d}</div>`).join('')}
+  `;
+
+  for (let i = 0; i < offset; i++) html += '<div class="mc-day otro-mes"></div>';
+  for (let d = 1; d <= totalDias; d++) {
+    const esHoy = d === hoy.getDate() && mes === hoy.getMonth() && anio === hoy.getFullYear();
+    const tieneEv = diasConEventos.has(d);
+    html += `<div class="mc-day${esHoy?' hoy':''}${tieneEv&&!esHoy?' tiene-eventos':''}"
+               onclick="irFechaDesdeMinical(${anio},${mes},${d})">${d}</div>`;
+  }
+  html += '</div>';
+  mc.innerHTML = html;
+}
+
+function actualizarMiniCal() {
+  const v = window._AL.calendar?.view;
+  if (!v) return;
+  renderMiniCal(v.currentStart);
+}
+
+function navMiniCal(dir) {
+  const f = new Date(_miniCalFecha);
+  f.setMonth(f.getMonth() + dir);
+  renderMiniCal(f);
+}
+
+function irFechaDesdeMinical(y, m, d) {
+  const iso = `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+  window._AL.calendar.changeView('timeGridDay', iso);
+  document.querySelectorAll('.view-btn').forEach(b => {
+    b.classList.toggle('activo', b.dataset.view === 'timeGridDay');
+  });
+  actualizarTituloToolbar({ view: window._AL.calendar.view });
+}
+
+/* ════════════════════════════════════════════
+   MODAL CREAR/EDITAR
+════════════════════════════════════════════ */
+function abrirModal(fecha = null, eventoId = null) {
+  const overlay = document.getElementById('modal-overlay');
+  const alertaSheets = document.getElementById('alerta-sheets');
+  const btnEliminar = document.getElementById('btn-modal-eliminar');
+  const btnGuardar = document.querySelector('.btn-guardar');
+
+  // Reset
+  limpiarFormulario();
+  window._AL.eventoEditando = null;
+
+  if (eventoId) {
+    // Edición
+    const ev = window._AL.eventos.find(e => e.id === eventoId);
+    if (!ev) return;
+    window._AL.eventoEditando = eventoId;
+    document.getElementById('modal-titulo').textContent = 'Editar evento';
+    btnEliminar.classList.remove('oculto');
+
+    // Rellenar campos
+    document.getElementById('f-titulo').value = ev.titulo || '';
+    document.getElementById('f-cliente-inp').value = ev.cliente || '';
+    document.getElementById('f-tipo-inp').value = ev.tipo || 'cobro';
+    document.getElementById('f-estado-inp').value = ev.estado || 'pendiente';
+    document.getElementById('f-inicio').value = toDatetimeLocal(ev.fecha_inicio);
+    document.getElementById('f-fin').value = toDatetimeLocal(ev.fecha_fin);
+    document.getElementById('f-monto').value = ev.monto || '';
+    document.getElementById('f-forma-pago').value = ev.forma_pago || '';
+    document.getElementById('f-link-factura').value = ev.link_factura || '';
+    document.getElementById('f-desc').value = ev.descripcion || '';
+
+    if (ev.origen === 'google_sheets') {
+      alertaSheets.classList.remove('oculto');
+      document.getElementById('f-inicio').disabled = true;
+      document.getElementById('f-monto').disabled = true;
+    }
+  } else {
+    // Creación
+    document.getElementById('modal-titulo').textContent = 'Nuevo evento';
+    btnEliminar.classList.add('oculto');
+    if (fecha) {
+      document.getElementById('f-inicio').value = fecha.includes('T')
+        ? fecha.slice(0,16) : fecha + 'T09:00';
+    }
+  }
+
+  overlay.classList.add('visible');
+}
+
+function cerrarModal() {
+  document.getElementById('modal-overlay').classList.remove('visible');
+  document.getElementById('alerta-sheets').classList.add('oculto');
+  document.getElementById('f-inicio').disabled = false;
+  document.getElementById('f-monto').disabled = false;
+  limpiarFormulario();
+}
+
+function cerrarModalOverlay(e) {
+  if (e.target === document.getElementById('modal-overlay')) cerrarModal();
+}
+
+function limpiarFormulario() {
+  ['f-titulo','f-cliente-inp','f-inicio','f-fin','f-monto','f-link-factura','f-desc']
+    .forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
+  document.getElementById('f-tipo-inp').value = 'cobro';
+  document.getElementById('f-estado-inp').value = 'pendiente';
+  document.getElementById('f-forma-pago').value = '';
+}
+
+async function guardarEvento() {
+  const titulo = document.getElementById('f-titulo').value.trim();
+  if (!titulo) { alert('El título es obligatorio.'); return; }
+  const inicio = document.getElementById('f-inicio').value;
+  if (!inicio) { alert('La fecha de inicio es obligatoria.'); return; }
+
+  const datos = {
+    titulo,
+    cliente: document.getElementById('f-cliente-inp').value.trim(),
+    tipo: document.getElementById('f-tipo-inp').value,
+    estado: document.getElementById('f-estado-inp').value,
+    fecha_inicio: new Date(inicio).toISOString(),
+    fecha_fin: document.getElementById('f-fin').value
+      ? new Date(document.getElementById('f-fin').value).toISOString() : '',
+    monto: parseFloat(document.getElementById('f-monto').value) || 0,
+    forma_pago: document.getElementById('f-forma-pago').value,
+    link_factura: document.getElementById('f-link-factura').value.trim(),
+    descripcion: document.getElementById('f-desc').value.trim(),
+    origen: window._AL.eventoEditando
+      ? (window._AL.eventos.find(e=>e.id===window._AL.eventoEditando)?.origen || 'manual')
+      : 'manual',
+  };
+
+  const btn = document.querySelector('.btn-guardar');
+  btn.disabled = true; btn.textContent = 'Guardando...';
+  try {
+    if (window._AL.eventoEditando) {
+      await window.actualizarEvento(window._AL.eventoEditando, datos);
+    } else {
+      await window.crearEvento(datos);
+    }
+    cerrarModal();
+    cerrarPanel();
+  } catch(e) {
+    alert('Error al guardar: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Guardar evento';
+  }
+}
+
+async function eliminarDesdeModal() {
+  if (!window._AL.eventoEditando) return;
+  if (!confirm('¿Eliminar este evento?')) return;
+  await window.eliminarEvento(window._AL.eventoEditando);
+  cerrarModal(); cerrarPanel();
+}
+
+/* ════════════════════════════════════════════
+   PANEL DETALLE EVENTO
+════════════════════════════════════════════ */
+function abrirPanel(fcEvent) {
+  const ev = fcEvent.extendedProps;
+  const id = fcEvent.id;
+  const tipo = ev.tipo || 'otro';
+  const c = COLORES_TIPO[tipo] || COLORES_TIPO.otro;
+
+  // Badge tipo
+  const badge = document.getElementById('panel-badge');
+  badge.style.background = c.bg + '22';
+  badge.style.color = c.bg;
+  badge.style.border = `1px solid ${c.bg}44`;
+  badge.textContent = `${EMOJI_TIPO[tipo] || ''} ${tipo.charAt(0).toUpperCase() + tipo.slice(1)}`;
+
+  document.getElementById('panel-titulo').textContent = ev.titulo || '—';
+
+  // Body
+  let html = '';
+  if (ev.monto > 0) {
+    html += `<div class="panel-row">
+      <div class="panel-row-icon">💵</div>
+      <div><div class="panel-row-label">Monto</div>
+      <div class="monto-big">$${parseFloat(ev.monto).toLocaleString('es-AR',{minimumFractionDigits:2})}</div></div>
+    </div>`;
+  }
+  if (ev.cliente) {
+    html += panelRow('🏢', 'Cliente', ev.cliente);
+  }
+  html += panelRow('📅', 'Fecha', formatFecha(ev.fecha_inicio));
+  if (ev.fecha_fin && ev.fecha_fin !== ev.fecha_inicio) {
+    html += panelRow('🏁', 'Hasta', formatFecha(ev.fecha_fin));
+  }
+  if (ev.estado) {
+    const estadoLabel = { pendiente:'🟡 Pendiente', confirmado:'🔵 Confirmado', realizado:'✅ Realizado', vencido:'🔴 Vencido', cancelado:'⚫ Cancelado' };
+    html += panelRow('📌', 'Estado', estadoLabel[ev.estado] || ev.estado);
+  }
+  if (ev.forma_pago) {
+    html += panelRow('💳', 'Forma de pago', ev.forma_pago);
+  }
+  if (ev.descripcion) {
+    html += panelRow('📝', 'Descripción', ev.descripcion);
+  }
+  if (ev.link_factura) {
+    html += `<div class="panel-row">
+      <div class="panel-row-icon">🧾</div>
+      <div><div class="panel-row-label">Factura</div>
+      <a class="link-factura" href="${ev.link_factura}" target="_blank">🔗 Ver factura/archivo</a></div>
+    </div>`;
+  }
+  const origenClass = ev.origen === 'google_sheets' ? 'origen-sheets' : 'origen-manual';
+  const origenLabel = ev.origen === 'google_sheets' ? '📊 Google Sheets' : '✏️ Manual';
+  html += `<div style="margin-top:12px;"><span class="origen-badge ${origenClass}">${origenLabel}</span></div>`;
+
+  document.getElementById('panel-body').innerHTML = html;
+
+  // Botones
+  document.getElementById('btn-editar-panel').onclick = () => { cerrarPanel(); abrirModal(null, id); };
+  document.getElementById('btn-del-panel').onclick = async () => {
+    if (!confirm('¿Eliminar este evento?')) return;
+    await window.eliminarEvento(id);
+    cerrarPanel();
+  };
+
+  document.getElementById('panel-evento').classList.add('visible');
+}
+
+function panelRow(icon, label, val) {
+  return `<div class="panel-row">
+    <div class="panel-row-icon">${icon}</div>
+    <div><div class="panel-row-label">${label}</div>
+    <div class="panel-row-val">${val}</div></div>
+  </div>`;
+}
+
+function cerrarPanel() {
+  document.getElementById('panel-evento').classList.remove('visible');
+}
+
+/* ════════════════════════════════════════════
+   CHATBOT — lógica local, preparado para IA
+════════════════════════════════════════════ */
+let chatAbierto = false;
+
+function toggleChat() {
+  chatAbierto = !chatAbierto;
+  document.getElementById('chatbot-panel').classList.toggle('visible', chatAbierto);
+  if (chatAbierto && document.getElementById('chat-msgs').children.length === 0) {
+    agregarMensajeBot('¡Hola! 👋 Soy el asistente de Agua Leach. Puedo ayudarte a consultar tu agenda. ¿Qué necesitás saber?');
+  }
+}
+
+function enviarChat() {
+  const inp = document.getElementById('chat-input');
+  const msg = inp.value.trim();
+  if (!msg) return;
+  preguntarChat(msg);
+  inp.value = '';
+}
+
+function preguntarChat(msg) {
+  agregarMensajeUser(msg);
+  setTimeout(() => {
+    const respuesta = responderChatLocal(msg.toLowerCase());
+    agregarMensajeBot(respuesta);
+  }, 300);
+}
+
+function responderChatLocal(msg) {
+  const eventos = window._AL.eventos;
+  const hoy = new Date();
+  hoy.setHours(0,0,0,0);
+  const maniana = new Date(hoy); maniana.setDate(maniana.getDate()+1);
+  const finSemana = new Date(hoy); finSemana.setDate(finSemana.getDate()+7);
+
+  // ¿Cobros hoy?
+  if (msg.includes('hoy') && (msg.includes('cobro') || msg.includes('cobrar'))) {
+    const hoyEvs = eventos.filter(e => {
+      const d = new Date(e.fecha_inicio); d.setHours(0,0,0,0);
+      return e.tipo === 'cobro' && d.getTime() === hoy.getTime();
+    });
+    if (hoyEvs.length === 0) return '📅 No hay cobros programados para hoy.';
+    const total = hoyEvs.reduce((s,e)=>s+(e.monto||0),0);
+    return `💰 Hoy tenés **${hoyEvs.length} cobro(s)** por un total de **$${total.toLocaleString('es-AR')}**:\n` +
+      hoyEvs.map(e => `• ${e.cliente||'Sin cliente'}: $${(e.monto||0).toLocaleString('es-AR')}`).join('\n');
+  }
+
+  // ¿Cobros esta semana?
+  if ((msg.includes('semana') || msg.includes('semanal')) && (msg.includes('cobro') || msg.includes('cobrar'))) {
+    const semEv = eventos.filter(e => {
+      const d = new Date(e.fecha_inicio);
+      return e.tipo === 'cobro' && d >= hoy && d <= finSemana;
+    });
+    if (semEv.length === 0) return '📅 No hay cobros esta semana.';
+    const total = semEv.reduce((s,e)=>s+(e.monto||0),0);
+    return `💰 Esta semana tenés **${semEv.length} cobro(s)** por **$${total.toLocaleString('es-AR')}**.`;
+  }
+
+  // Pagos pendientes
+  if (msg.includes('pago') && msg.includes('pendiente')) {
+    const pend = eventos.filter(e => e.tipo === 'pago' && e.estado === 'pendiente');
+    if (pend.length === 0) return '✅ No hay pagos pendientes registrados.';
+    return `💸 Tenés **${pend.length} pago(s) pendiente(s)**:\n` +
+      pend.map(e => `• ${e.titulo} — ${formatFecha(e.fecha_inicio)}`).join('\n');
+  }
+
+  // Reuniones mañana
+  if (msg.includes('reun') && msg.includes('mañana')) {
+    const reuEv = eventos.filter(e => {
+      const d = new Date(e.fecha_inicio); d.setHours(0,0,0,0);
+      return e.tipo === 'reunion' && d.getTime() === maniana.getTime();
+    });
+    if (reuEv.length === 0) return '📅 Sin reuniones programadas para mañana.';
+    return `🤝 Mañana tenés **${reuEv.length} reunión(es)**:\n` +
+      reuEv.map(e => `• ${e.titulo} — ${e.cliente||''}`).join('\n');
+  }
+
+  // ¿Cuánto cobraremos en X mes?
+  const meses = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+  for (let i=0; i<meses.length; i++) {
+    if (msg.includes(meses[i])) {
+      const cobrosMes = eventos.filter(e => {
+        const d = new Date(e.fecha_inicio);
+        return e.tipo === 'cobro' && d.getMonth() === i;
+      });
+      const total = cobrosMes.reduce((s,e)=>s+(e.monto||0),0);
+      return `📊 En **${meses[i]}** hay **${cobrosMes.length} cobro(s)** por **$${total.toLocaleString('es-AR')}**.`;
+    }
+  }
+
+  // Total eventos
+  if (msg.includes('total') || msg.includes('cuántos')) {
+    return `📋 Tenés **${eventos.length} evento(s)** en total en la agenda.`;
+  }
+
+  // Fallback
+  return '🤔 No entendí la consulta. Podés preguntarme sobre cobros de hoy, pagos pendientes, reuniones, o montos de cualquier mes.';
+}
+
+/* Registrar chatbot para que se actualice con eventos */
+window._chatbot = {
+  actualizarContexto: () => {} // La lógica ya usa window._AL.eventos directamente
+};
+
+function agregarMensajeBot(txt) {
+  const msgs = document.getElementById('chat-msgs');
+  const el = document.createElement('div');
+  el.className = 'chat-bubble bot';
+  el.innerHTML = txt.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>');
+  msgs.appendChild(el);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function agregarMensajeUser(txt) {
+  const msgs = document.getElementById('chat-msgs');
+  const el = document.createElement('div');
+  el.className = 'chat-bubble user';
+  el.textContent = txt;
+  msgs.appendChild(el);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+/* ════════════════════════════════════════════
+   UTILIDADES
+════════════════════════════════════════════ */
+function formatFecha(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString('es-AR', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+
+function toDatetimeLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  // Ajustar a local
+  const off = d.getTimezoneOffset();
+  const local = new Date(d.getTime() - off * 60000);
+  return local.toISOString().slice(0,16);
+}
+</script>
+
+</body>
+</html>
